@@ -4,6 +4,9 @@
 <title>Đường Bắc</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <style>
 html,body{margin:0;height:100%;font:16px system-ui,sans-serif;color:#14261c}
 #map{position:fixed;inset:0}
@@ -26,8 +29,9 @@ button{border:0;border-radius:10px;padding:12px;background:#00a84f;color:#fff;fo
 <script>
 const $=id=>document.getElementById(id), say=t=>$('info').innerHTML=t;
 const north=[[18.9,102.1],[23.4,108.1]];
-const map=L.map('map',{zoomControl:false,maxBounds:north,minZoom:7}).setView([21.028,105.852],13);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',{maxZoom:20,attribution:'© OpenStreetMap © CARTO'}).on('tileerror',()=>say('Không tải được nền bản đồ. Kiểm tra mạng.')).addTo(map);
+const map=L.map('map',{zoomControl:false,maxBounds:north,minZoom:7,maxZoom:19}).setView([21.028,105.852],13);
+L.maplibreGL({style:'https://tiles.openfreemap.org/styles/liberty'}).addTo(map);
+map.attributionControl.addAttribution('OpenFreeMap © OpenMapTiles, © OpenStreetMap');
 
 /* Lọc nhảy GPS */
 let pos=null,last=0,bad=0,dot,follow=true;

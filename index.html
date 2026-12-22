@@ -93,7 +93,7 @@ async function route(){
     line=L.polyline(decode(leg.shape),{color:'#00a84f',weight:7}).addTo(map);
     end=L.marker(B).addTo(map);
     window.routed&&routed(leg,B);
-    follow=false;map.fitBounds(line.getBounds(),{paddingTopLeft:[20,190],paddingBottomRight:[20,110]});
+    follow=false;map.fitBounds(line.getBounds(),{paddingTopLeft:[30,90],paddingBottomRight:[30,240]});
     say(`<b>${sum.length.toFixed(1)} km</b>. ${outlook(sum.time/60)}<br><small>Đầu tiên: ${leg.maneuvers[0].instruction}</small>`);
   }catch(e){say(e.message==='Failed to fetch'?'Mất mạng, thử lại.':e.message)}
 }
@@ -228,5 +228,66 @@ const bar=el('div');bar.id='bar';
   .forEach(([n,f])=>bar.append(el('button',n,f)));
 $('top').append(bar);
 if(load('night',false))document.body.classList.add('night');
+</script>
+<style>
+#top{padding:6px;border-radius:28px}#a,#top .row{display:none}#b{border:0;margin:0;outline:0;padding:12px 16px}
+#bot{left:0;right:0;bottom:0;border-radius:22px 22px 0 0;padding:14px 12px calc(12px + env(safe-area-inset-bottom))}
+#sheet{top:calc(74px + env(safe-area-inset-top));bottom:auto;max-height:50vh}
+#fares{display:flex;gap:6px;margin:10px 0}
+#fares button{flex:1;background:#eef3ef;color:#14261c;padding:8px 2px;font-size:13px;border:2px solid transparent}
+#fares button.on{border-color:#00a84f;background:#dff5e8}#fares b{display:block;font-size:16px}
+#begin{width:100%}#bar button{background:none;color:#00a84f}
+.fab{position:fixed;right:10px;z-index:1000;width:50px;height:50px;border-radius:50%;padding:0;background:#fff;color:#14261c;box-shadow:0 2px 8px #0005;font-size:13px}
+#compass{top:calc(80px + env(safe-area-inset-top))}#needle{display:block;color:#d22;font-size:18px}
+#here{top:calc(138px + env(safe-area-inset-top))}
+#map.rot{inset:auto;left:50%;top:50%;width:150vmax;height:150vmax;margin:-75vmax 0 0 -75vmax;pointer-events:none}
+.night #fares button,.night .fab{background:#24342b;color:#eee}
+</style>
+<script>
+const rates=[['Bike',5000],['Giao hàng',7000],['Bike 2 chiều',10000]];
+let kind=load('kind',0),tripKm=0,heading=0,from=null,rot=false;
+const fares=el('div');fares.id='fares';
+function drawFares(){
+  fares.replaceChildren(...rates.map(([n,r],i)=>{
+    const c=el('button',n,()=>{kind=i;save('kind',i);drawFares()});
+    c.className=i===kind?'on':'';
+    c.append(el('b',tripKm?(Math.round(tripKm*r/1000)*1000).toLocaleString('vi-VN')+'đ':r/1000+'k/km'));
+    return c;
+  }));
+}
+drawFares();
+const begin=el('button','Bắt đầu đi',start);begin.id='begin';
+$('bot').append(fares,begin,$('bar'));
+$('b').placeholder='Bạn muốn đến đâu?';
+$('b').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(timer);$('sheet').hidden=true;$('b').blur();route()}};
+
+/* La bàn: bản đồ hướng Bắc hoặc xoay theo hướng đi */
+const compass=el('button','',()=>{rot=!rot;follow=true;$('map').classList.toggle('rot',rot);
+  map.invalidateSize();if(pos)map.setView(pos,17);turn()});
+compass.id='compass';compass.className='fab';
+const needle=el('span','▲');needle.id='needle';
+const label=el('span','Bắc');compass.append(needle,label);
+const here=el('button','Vị trí',()=>$('me').onclick());here.id='here';here.className='fab';
+document.body.append(compass,here);
+const names=['Bắc','Đông Bắc','Đông','Đông Nam','Nam','Tây Nam','Tây','Tây Bắc'];
+function turn(){
+  $('map').style.transform=rot?`rotate(${-heading}deg)`:'';
+  needle.style.transform=`rotate(${rot?-heading:0}deg)`;
+  label.textContent=rot?names[Math.round(heading/45)%8]:'Bắc';
+}
+const oldTrack=window.track;
+window.track=p=>{
+  if(from&&map.distance(from,p)>10){
+    const a=map.project(from,18),z=map.project(p,18);
+    heading=(Math.atan2(z.x-a.x,a.y-z.y)*180/Math.PI+360)%360;from=[...p];turn();
+  }
+  from=from||[...p];
+  oldTrack(p);if(rot||nav?.on&&follow)map.panTo(p);
+};
+const oldRouted=window.routed;
+window.routed=(leg,B)=>{
+  oldRouted(leg,B);tripKm=leg.summary.length;drawFares();$('sheet').hidden=true;
+  if(nav.on)setTimeout(()=>{follow=true;if(pos)map.setView(pos,17)},50);
+};
 </script>
 </body></html>

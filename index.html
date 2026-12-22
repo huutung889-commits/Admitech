@@ -290,4 +290,70 @@ window.routed=(leg,B)=>{
   if(nav.on)setTimeout(()=>{follow=true;if(pos)map.setView(pos,17)},50);
 };
 </script>
+<style>
+#fares{display:block}#fares button{width:100%;padding:12px;font-size:15px;border-color:#00a84f}
+#stop{display:none;bottom:calc(16px + env(safe-area-inset-bottom));background:#d32f2f;color:#fff}
+body.drive #top,body.drive #bot,body.drive #sheet,body.drive .fab,body.drive .leaflet-control-container .leaflet-top{display:none}
+body.drive #stop{display:block}
+</style>
+<script>
+load('rates',[]).forEach((r,i)=>{if(rates[i]&&r>0)rates[i][1]=r});
+const money=r=>(Math.round(tripKm*r/1000)*1000).toLocaleString('vi-VN')+'đ';
+drawFares=function(){
+  const [n,r]=rates[kind];
+  fares.replaceChildren(el('button',`Loại dịch vụ: ${n} – ${tripKm?money(r):r.toLocaleString('vi-VN')+'đ/km'} ▾`,services));
+};
+function services(){
+  sheet('Loại dịch vụ',rates.map(([n,r],i)=>{
+    const d=el('div');d.className='it';
+    const name=el('span',(i===kind?'✓ ':'')+n+(tripKm?': '+money(r):''),()=>{kind=i;save('kind',i);drawFares();$('sheet').hidden=true});
+    const price=el('input');price.type='number';price.inputMode='numeric';price.value=r;price.style.width='100px';
+    price.onchange=()=>{if(+price.value>0){rates[i][1]=+price.value;save('rates',rates.map(x=>x[1]));drawFares();services()}};
+    d.append(name,price,el('small','đ/km'));return d;
+  }));
+}
+drawFares();
+$('bar').firstChild.remove();
+
+/* Chế độ đang đi: chỉ còn bản đồ và vị trí */
+const stop=el('button','Dừng',()=>{if(nav)nav.on=false;P.KeepAwake?.allowSleep();document.body.classList.remove('drive')});
+stop.id='stop';stop.className='fab';document.body.append(stop);
+begin.onclick=()=>{start();if(nav?.on){document.body.classList.add('drive');$('b').blur()}};
+let back;
+map.on('dragend',()=>{clearTimeout(back);back=setTimeout(()=>{if(nav?.on){follow=true;if(pos)map.panTo(pos)}},6000)});
+const driveTrack=window.track;
+window.track=p=>{
+  const was=nav?.on;driveTrack(p);
+  if(was&&!nav.on)document.body.classList.remove('drive');
+};
+</script>
+<style>.slot{margin:10px 0}.slot .it{margin:4px 0}.slot input{flex:1;margin:0}.slot button{padding:10px}.sug{padding:10px;border-bottom:1px solid #ddd}</style>
+<script>
+let count=3;
+orders=function(){
+  const l=load('orders',[]);count=Math.max(count,l.length);
+  const put=(i,x)=>{const a=load('orders',[]);a[i]=x;save('orders',a);orders()};
+  const slots=Array.from({length:count},(_,i)=>{
+    const x=l[i],box=el('div'),line=el('div'),inp=el('input'),sug=el('div');let t;
+    box.className='slot';line.className='it';
+    inp.placeholder='Nhập địa chỉ';inp.value=x?x.n:'';
+    inp.oninput=()=>{clearTimeout(t);const q=inp.value.trim();if(q.length<3)return;
+      t=setTimeout(async()=>{try{
+        const c=pos||[21.03,105.85];
+        const j=await(await fetch(`https://photon.komoot.io/api/?limit=4&bbox=102.1,18.9,108.1,23.4&lat=${c[0]}&lon=${c[1]}&q=${encodeURIComponent(q)}`)).json();
+        sug.replaceChildren(...j.features.map(f=>{
+          const a=f.properties,n=[a.name,a.housenumber,a.street,a.district,a.city].filter(Boolean).join(', ');
+          const d=el('div',n,()=>put(i,{n,ll:[f.geometry.coordinates[1],f.geometry.coordinates[0]]}));d.className='sug';return d}));
+      }catch(e){sug.textContent='Mất mạng, thử lại.'}},600)};
+    line.append(inp);
+    if(x)line.append(el('button','Đi',()=>choose(x)),el('button','✕',()=>put(i,null)));
+    else if(current())line.append(el('button','Lấy điểm đã chạm',()=>{const c=current();put(i,{...c,n:c.n.startsWith('Điểm đã chọn')?'Điểm trên bản đồ':c.n})}));
+    box.append(el('b','Vị trí '+(i+1)),line,sug);return box;
+  });
+  const more=el('button','+ Thêm vị trí',()=>{if(count<8){count++;orders()}});
+  const sort=el('button','Sắp xếp đường ngắn nhất',()=>sortOrders(load('orders',[]).filter(Boolean)));
+  sheet('Đơn hàng',[...slots,more,document.createTextNode(' '),sort,document.createTextNode(' ')]);
+};
+[...$('bar').children].find(b=>b.textContent==='Đơn hàng').onclick=()=>orders();
+</script>
 </body></html>

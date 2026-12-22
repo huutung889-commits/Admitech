@@ -45,6 +45,7 @@ function onGPS(p){
     const k=bad>=4?1:Math.min(.85,Math.max(.3,12/ac));
     pos=[pos[0]+k*(la-pos[0]),pos[1]+k*(ln-pos[1])];
   } else { pos=[la,ln]; map.setView(pos,16); say('Đã có GPS. Nhập điểm đến.') }
+  window.track&&track(pos);
   last=t;bad=0;
   if(!dot) dot=L.circleMarker(pos,{radius:9,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map);
   dot.setLatLng(pos);
@@ -91,6 +92,7 @@ async function route(){
     if(line){line.remove();end.remove()}
     line=L.polyline(decode(leg.shape),{color:'#00a84f',weight:7}).addTo(map);
     end=L.marker(B).addTo(map);
+    window.routed&&routed(leg,B);
     follow=false;map.fitBounds(line.getBounds(),{paddingTopLeft:[20,190],paddingBottomRight:[20,110]});
     say(`<b>${sum.length.toFixed(1)} km</b>. ${outlook(sum.time/60)}<br><small>Đầu tiên: ${leg.maneuvers[0].instruction}</small>`);
   }catch(e){say(e.message==='Failed to fetch'?'Mất mạng, thử lại.':e.message)}
@@ -98,4 +100,133 @@ async function route(){
 $('go').onclick=route;
 $('b').oninput=()=>dest=null;
 map.on('click',e=>{dest=[e.latlng.lat,e.latlng.lng];$('b').value='Điểm đã chọn trên bản đồ';route()});
-</script></body></html>
+</script><style>
+#bar{display:flex;gap:6px;margin-top:8px}#bar button{flex:1;padding:10px 4px;font-size:14px}
+#sheet{top:auto;bottom:0;max-height:65vh;overflow:auto;z-index:1100}
+.it{display:flex;gap:6px;margin:6px 0;align-items:center}.it span{flex:1}
+.night .maplibregl-canvas{filter:invert(.9) hue-rotate(180deg)}
+.night .box,.night input{background:#17221c;color:#eee}
+</style>
+<div class="box" id="sheet" hidden></div>
+<script>
+const P=window.Capacitor?.Plugins||{};
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch(e){return d}};
+const save=(k,v)=>localStorage[k]=JSON.stringify(v);
+const el=(tag,text,fn)=>{const e=document.createElement(tag);e.textContent=text||'';if(fn)e.onclick=fn;return e};
+function speak(t){P.TextToSpeech?.speak({text:t,lang:'vi-VN'}).catch(()=>say('Máy chưa có giọng đọc tiếng Việt.'))}
+
+function sheet(title,items){
+  const s=$('sheet');s.hidden=false;s.replaceChildren(el('b',title));
+  items.forEach(i=>s.append(i));s.append(el('button','Đóng',()=>s.hidden=true));
+}
+function row(name,go,del){
+  const d=el('div');d.className='it';d.append(el('span',name,go));
+  if(del)d.append(el('button','Xoá',del));return d;
+}
+function choose(x){dest=x.ll;$('b').value=x.n;$('sheet').hidden=true;route()}
+function current(){return dest?{n:$('b').value,ll:dest}:null}
+
+/* Gợi ý khi gõ (Photon) và nơi đã tìm */
+let timer;
+$('b').addEventListener('input',()=>{
+  clearTimeout(timer);const q=$('b').value.trim();if(q.length<3)return;
+  timer=setTimeout(async()=>{
+    const c=pos||[21.03,105.85];
+    const r=await fetch(`https://photon.komoot.io/api/?limit=5&bbox=102.1,18.9,108.1,23.4&lat=${c[0]}&lon=${c[1]}&q=${encodeURIComponent(q)}`);
+    const j=await r.json();
+    sheet('Gợi ý',j.features.map(f=>{
+      const a=f.properties,n=[a.name,a.housenumber,a.street,a.district,a.city].filter(Boolean).join(', ');
+      const x={n,ll:[f.geometry.coordinates[1],f.geometry.coordinates[0]]};
+      return row(n,()=>{save('recent',[x,...load('recent',[]).filter(y=>y.n!==n)].slice(0,8));choose(x)});
+    }));
+  },600);
+});
+$('b').addEventListener('focus',()=>{const r=load('recent',[]);if(!$('b').value&&r.length)sheet('Gần đây',r.map(x=>row(x.n,()=>choose(x))))});
+
+/* Điểm hay ghé */
+function places(){
+  const l=load('places',[]),name=el('input');name.placeholder='Tên: cây xăng, quán ăn…';
+  const add=el('button','Lưu điểm đang chọn (hoặc vị trí của tôi)',()=>{
+    const ll=current()?.ll||pos;if(!ll)return say('Chưa có vị trí');
+    save('places',[...l,{n:name.value||'Điểm '+(l.length+1),ll}]);places()});
+  sheet('Điểm đã lưu',[name,add,...l.map((x,i)=>row(x.n,()=>choose(x),()=>{l.splice(i,1);save('places',l);places()}))]);
+}
+
+/* Sắp xếp đơn: thử mọi thứ tự theo quãng đường thật */
+function orders(){
+  const l=load('orders',[]);
+  sheet('Đơn hàng ('+l.length+'/8)',[
+    el('button','Thêm điểm đang chọn',()=>{const c=current();if(!c)return say('Hãy chọn điểm đến trước');
+      if(l.length<8){save('orders',[...l,{...c,n:c.n.startsWith('Điểm đã chọn')?'Đơn '+(l.length+1):c.n}]);orders()}}),
+    el('button','Sắp xếp đường ngắn nhất',()=>sortOrders(l)),
+    ...l.map((x,i)=>row(`${i+1}. ${x.n}`,()=>choose(x),()=>{l.splice(i,1);save('orders',l);orders()}))]);
+}
+async function sortOrders(l){
+  if(!pos||l.length<2)return say('Cần GPS và ít nhất 2 đơn');
+  try{
+    const pts=[pos,...l.map(x=>x.ll)].map(p=>({lat:p[0],lon:p[1]}));
+    const r=await fetch('https://valhalla1.openstreetmap.de/sources_to_targets?json='+encodeURIComponent(JSON.stringify({sources:pts,targets:pts,costing:'motor_scooter'})));
+    const m=(await r.json()).sources_to_targets;
+    let best=Infinity,order;
+    (function go(at,left,d,path){
+      if(d>=best)return;
+      if(!left.length){best=d;order=path;return}
+      left.forEach(k=>go(k,left.filter(z=>z!==k),d+(m[at][k].distance??1e9),[...path,k]));
+    })(0,l.map((_,i)=>i+1),0,[]);
+    save('orders',order.map(k=>l[k-1]));orders();
+  }catch(e){say('Chưa sắp xếp được, thử lại sau.')}
+}
+
+/* Đi theo tuyến: còn lại, giọng nói, đi lệch thì tìm lại */
+let nav=null,off=0,prev=null;
+window.routed=(leg,B)=>{
+  const on=nav?.on;
+  nav={pts:decode(leg.shape),man:leg.maneuvers,B,on,said:{},at:Date.now()};
+};
+function start(){
+  if(!nav)return say('Hãy tìm đường trước');
+  nav.on=true;follow=true;P.KeepAwake?.keepAwake();if(pos)map.setView(pos,17);
+  speak('Bắt đầu đi. '+nav.man[0].instruction);
+}
+window.track=p=>{
+  const day=new Date().toDateString();let t=load('day',{});if(t.d!==day)t={d:day,m:0};
+  if(prev)t.m+=map.distance(prev,p);prev=[...p];save('day',t);
+  if(!nav?.on)return;
+  const xy=q=>map.project(q,18),P0=xy(p);let near=Infinity,idx=0;
+  for(let i=0;i<nav.pts.length-1;i++){
+    const c=L.LineUtil.closestPointOnSegment(P0,xy(nav.pts[i]),xy(nav.pts[i+1]));
+    const d=map.distance(p,map.unproject(c,18));if(d<near){near=d;idx=i}
+  }
+  let rest=map.distance(p,nav.pts[idx+1]);
+  for(let i=idx+1;i<nav.pts.length-1;i++)rest+=map.distance(nav.pts[i],nav.pts[i+1]);
+  line.setLatLngs([p,...nav.pts.slice(idx+1)]);
+  say(`Còn <b>${(rest/1000).toFixed(1)} km</b>`);
+  if(rest<30){nav.on=false;P.KeepAwake?.allowSleep();return speak('Bạn đã đến nơi')}
+  off=near>50?off+1:0;
+  if(off>=3&&Date.now()-nav.at>15000){off=0;nav.at=Date.now();speak('Đang tìm lại đường');dest=nav.B;$('a').value='';return route()}
+  const k=nav.man.findIndex((m,i)=>i&&m.begin_shape_index>idx);if(k<0)return;
+  const d=map.distance(p,nav.pts[nav.man[k].begin_shape_index]);
+  for(const lim of[40,200]) if(d<lim){
+    if(!nav.said[k+'-'+lim]){nav.said[k+'-'+lim]=nav.said[k+'-200']=1;
+      speak((lim>40?`Sau ${Math.round(d/10)*10} mét, `:'')+nav.man[k].instruction)}
+    break;
+  }
+};
+
+/* Xăng và quãng đường trong ngày */
+function fuel(){
+  const f=load('fuel',{l:2,price:''}),km=load('day',{}).m/1000||0;
+  const field=(label,key)=>{const i=el('input');i.type='number';i.placeholder=label;i.value=f[key];
+    i.onchange=()=>{f[key]=+i.value;save('fuel',f);fuel()};const d=el('label',label);d.append(i);return d};
+  const cost=d=>f.price?Math.round(d*f.l/100*f.price).toLocaleString('vi-VN')+'đ':'(nhập giá xăng)';
+  const trip=line?nav.pts.reduce((a,q,i)=>i?a+map.distance(nav.pts[i-1],q):0,0)/1000:0;
+  sheet('Tiền xăng',[field('Lít / 100 km','l'),field('Giá 1 lít (đồng)','price'),
+    el('p',`Cuốc này: ${trip.toFixed(1)} km, ${cost(trip)}`),el('p',`Hôm nay: ${km.toFixed(1)} km, ${cost(km)}`)]);
+}
+const bar=el('div');bar.id='bar';
+[['Bắt đầu',start],['Đã lưu',places],['Đơn hàng',orders],['Xăng',fuel],['Đêm',()=>save('night',document.body.classList.toggle('night'))]]
+  .forEach(([n,f])=>bar.append(el('button',n,f)));
+$('top').append(bar);
+if(load('night',false))document.body.classList.add('night');
+</script>
+</body></html>

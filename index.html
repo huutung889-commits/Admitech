@@ -1,0 +1,97 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Đường Bắc</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+html,body{margin:0;height:100%;font:16px system-ui,sans-serif;color:#14261c}
+#map{position:fixed;inset:0}
+.box{position:fixed;left:8px;right:8px;z-index:1000;background:#fff;border-radius:14px;padding:10px;box-shadow:0 2px 12px #0004}
+#top{top:calc(8px + env(safe-area-inset-top))}
+#bot{bottom:calc(8px + env(safe-area-inset-bottom))}
+input{box-sizing:border-box;width:100%;padding:11px;margin:3px 0;border:1px solid #ccd5ce;border-radius:9px;font-size:16px}
+button{border:0;border-radius:10px;padding:12px;background:#00a84f;color:#fff;font-weight:700;font-size:16px}
+.row{display:flex;gap:8px;margin-top:6px}.row button{flex:1}
+#me{background:#14261c;flex:0 0 110px}
+#info{line-height:1.5}
+</style></head><body>
+<div id="map"></div>
+<div class="box" id="top">
+<input id="a" placeholder="Điểm đi (để trống = vị trí của tôi)">
+<input id="b" placeholder="Điểm đến (hoặc chạm vào bản đồ)">
+<div class="row"><button id="go">Tìm đường ngắn nhất</button><button id="me">Vị trí tôi</button></div>
+</div>
+<div class="box" id="bot"><div id="info">Đang chờ GPS…</div></div>
+<script>
+const $=id=>document.getElementById(id), say=t=>$('info').innerHTML=t;
+const north=[[18.9,102.1],[23.4,108.1]];
+const map=L.map('map',{zoomControl:false,maxBounds:north,minZoom:7}).setView([21.028,105.852],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+
+/* Lọc nhảy GPS */
+let pos=null,last=0,bad=0,dot,follow=true;
+function onGPS(p){
+  const {latitude:la,longitude:ln,accuracy:ac}=p.coords,t=p.timestamp;
+  if(ac>50&&pos) return;
+  if(pos){
+    const d=map.distance(pos,[la,ln]),s=Math.max((t-last)/1000,1);
+    if(d/s>33&&++bad<4) return;           // nhảy nhanh hơn ~120 km/h: bỏ
+    if(d<4){last=t;bad=0;return}          // đứng yên: giữ nguyên
+    const k=bad>=4?1:Math.min(.85,Math.max(.3,12/ac));
+    pos=[pos[0]+k*(la-pos[0]),pos[1]+k*(ln-pos[1])];
+  } else { pos=[la,ln]; map.setView(pos,16); say('Đã có GPS. Nhập điểm đến.') }
+  last=t;bad=0;
+  if(!dot) dot=L.circleMarker(pos,{radius:9,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map);
+  dot.setLatLng(pos);
+  if(follow&&line) map.panTo(pos);
+}
+navigator.geolocation.watchPosition(onGPS,()=>say('Không lấy được GPS. Hãy bật định vị và cấp quyền.'),{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+map.on('dragstart',()=>follow=false);
+$('me').onclick=()=>{follow=true;pos?map.setView(pos,17):say('Chưa có GPS')};
+
+/* Tìm địa chỉ */
+async function find(q){
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=vn&bounded=1&viewbox=102.1,23.4,108.1,18.9&q='+encodeURIComponent(q));
+  const j=await r.json();
+  if(!j[0]) throw Error('Không tìm thấy "'+q.replace(/[<>&]/g,'')+'"');
+  return [+j[0].lat,+j[0].lon];
+}
+function decode(s){
+  let i=0,la=0,ln=0,out=[];
+  const next=()=>{let r=0,sh=0,b;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5}while(b>=32);return r&1?~(r>>1):r>>1};
+  while(i<s.length){la+=next();ln+=next();out.push([la/1e6,ln/1e6])}
+  return out;
+}
+/* Ước tính theo giờ: quy tắc kinh nghiệm, không phải dữ liệu giao thông thật */
+function outlook(min){
+  const rush=h=>(h>=7&&h<9)||(h>=17&&h<19);
+  const now=new Date(),h=now.getHours(),soon=(h+1)%24;
+  const eta=Math.round(min*(rush(h)?1.4:1));
+  const tip=rush(h)?'Đang giờ cao điểm, dễ tắc.':rush(soon)?'Sắp vào giờ cao điểm.':'Ngoài giờ cao điểm.';
+  return `Khoảng <b>${eta} phút</b>. ${tip}`;
+}
+let line,end,dest=null;
+async function route(){
+  try{
+    say('Đang tìm đường…');
+    const A=$('a').value.trim()?await find($('a').value):pos;
+    const B=dest||($('b').value.trim()&&await find($('b').value));
+    if(!A||!B) return say('Cần có GPS (hoặc điểm đi) và điểm đến.');
+    const q={locations:[{lat:A[0],lon:A[1]},{lat:B[0],lon:B[1]}],costing:'motor_scooter',
+      costing_options:{motor_scooter:{shortest:true}},language:'vi-VN'};
+    const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(q)));
+    const j=await r.json();
+    if(!j.trip) throw Error('Máy chủ chưa tìm được đường, thử lại sau.');
+    const leg=j.trip.legs[0],sum=j.trip.summary;
+    if(line){line.remove();end.remove()}
+    line=L.polyline(decode(leg.shape),{color:'#00a84f',weight:7}).addTo(map);
+    end=L.marker(B).addTo(map);
+    follow=false;map.fitBounds(line.getBounds(),{paddingTopLeft:[20,190],paddingBottomRight:[20,110]});
+    say(`<b>${sum.length.toFixed(1)} km</b>. ${outlook(sum.time/60)}<br><small>Đầu tiên: ${leg.maneuvers[0].instruction}</small>`);
+  }catch(e){say(e.message==='Failed to fetch'?'Mất mạng, thử lại.':e.message)}
+}
+$('go').onclick=route;
+$('b').oninput=()=>dest=null;
+map.on('click',e=>{dest=[e.latlng.lat,e.latlng.lng];$('b').value='Điểm đã chọn trên bản đồ';route()});
+</script></body></html>

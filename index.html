@@ -84,7 +84,7 @@ async function route(){
     const B=dest||($('b').value.trim()&&await find($('b').value));
     if(!A||!B) return say('Cần có GPS (hoặc điểm đi) và điểm đến.');
     const q={locations:[{lat:A[0],lon:A[1]},{lat:B[0],lon:B[1]}],costing:'motor_scooter',
-      costing_options:{motor_scooter:{shortest:true}},language:'vi-VN'};
+      costing_options:{motor_scooter:{shortest:true,use_living_streets:1,service_penalty:0,service_factor:1}},language:'vi-VN'};
     const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(q)));
     const j=await r.json();
     if(!j.trip) throw Error('Máy chủ chưa tìm được đường, thử lại sau.');
@@ -355,5 +355,64 @@ orders=function(){
   sheet('Đơn hàng',[...slots,more,document.createTextNode(' '),sort,document.createTextNode(' ')]);
 };
 [...$('bar').children].find(b=>b.textContent==='Đơn hàng').onclick=()=>orders();
+</script>
+<style>
+#turn,#drivebar{display:none;position:fixed;left:8px;right:8px;z-index:1200}
+#turn{top:calc(8px + env(safe-area-inset-top));background:#00753a;color:#fff;font-size:22px;font-weight:700}
+#drivebar{bottom:calc(8px + env(safe-area-inset-bottom));align-items:center;gap:10px;font-size:14px}
+#drivebar b{display:block;font-size:22px}#drivebar div{flex:1}
+body.drive #turn{display:block}body.drive #drivebar{display:flex}body.drive #stop{display:none}
+</style>
+<script>
+const turnBox=el('div');turnBox.id='turn';turnBox.className='box';
+const drivebar=el('div');drivebar.id='drivebar';drivebar.className='box';
+const sp=el('div'),eta=el('div'),quit=el('button','Thoát',()=>{
+  stop.onclick();if(line){line.remove();end.remove();line=null}
+  nav=null;dest=null;tripKm=0;$('b').value='';drawFares();say('Đã thoát chuyến đi.')});
+quit.style.background='#d32f2f';
+drivebar.append(sp,eta,quit);document.body.append(turnBox,drivebar);
+const cell=(box,big,small)=>box.replaceChildren(el('b',big),document.createTextNode(small));
+cell(sp,'0','km/giờ');
+navigator.geolocation.watchPosition(g=>{const v=g.coords.speed;cell(sp,v>0.8?Math.round(v*3.6):0,'km/giờ')},()=>{},{enableHighAccuracy:true});
+
+const prevRouted=window.routed;
+window.routed=(leg,B)=>{prevRouted(leg,B);nav.sec=leg.summary.time;nav.km=leg.summary.length;nav.checked=Date.now();if(pos)guide(pos)};
+const words={9:'chếch phải',10:'rẽ phải',11:'ngoặt phải',12:'quay đầu',13:'quay đầu',14:'ngoặt trái',15:'rẽ trái',16:'chếch trái',26:'vào vòng xuyến'};
+function guide(p){
+  if(!nav)return;
+  const q=map.project(p,18);let near=Infinity,idx=0;
+  for(let i=0;i<nav.pts.length-1;i++){
+    const c=L.LineUtil.closestPointOnSegment(q,map.project(nav.pts[i],18),map.project(nav.pts[i+1],18));
+    const d=map.distance(p,map.unproject(c,18));if(d<near){near=d;idx=i}
+  }
+  const along=to=>{let d=map.distance(p,nav.pts[idx+1]);for(let i=idx+1;i<to;i++)d+=map.distance(nav.pts[i],nav.pts[i+1]);return d};
+  const rest=along(nav.pts.length-1)/1000,h=new Date().getHours(),rush=(h>=7&&h<9)||(h>=17&&h<19);
+  const min=Math.max(1,Math.round(nav.sec/60*rest/(nav.km||1)*(rush?1.4:1)));
+  const at=new Date(Date.now()+min*60000).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
+  cell(eta,`${min} phút · ${rest.toFixed(1)} km`,'Đến lúc '+at);
+  const m=nav.man.find((x,i)=>i&&x.begin_shape_index>idx);
+  if(m){
+    const d=along(m.begin_shape_index),dist=d>=1000?(d/1000).toFixed(1)+' km':Math.max(10,Math.round(d/10)*10)+' m';
+    const street=m.street_names?.[0];
+    turnBox.textContent=`${dist} nữa ${m.type>=4&&m.type<=6?'đến nơi':words[m.type]||'đi thẳng'}${street?' vào '+street:''}`;
+  }
+  shorter(p,rest);
+}
+/* Mỗi phút hỏi lại: có đường ngắn hơn thì đổi */
+async function shorter(p,rest){
+  const me=nav;
+  if(!me.on||Date.now()-me.checked<60000)return;
+  me.checked=Date.now();
+  try{
+    const q={locations:[{lat:p[0],lon:p[1],heading:Math.round(heading)},{lat:me.B[0],lon:me.B[1]}],costing:'motor_scooter',
+      costing_options:{motor_scooter:{shortest:true,use_living_streets:1,service_penalty:0,service_factor:1}}};
+    const j=await(await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(q)))).json();
+    if(nav===me&&me.on&&j.trip&&j.trip.summary.length<rest-.15){speak('Có đường ngắn hơn');dest=me.B;$('a').value='';route()}
+  }catch(e){}
+}
+const lastTrack=window.track;
+window.track=p=>{lastTrack(p);if(nav?.on)guide(p)};
+const go=begin.onclick;
+begin.onclick=()=>{go();if(nav?.on){nav.checked=Date.now();turnBox.textContent='Bắt đầu đi';if(pos)guide(pos)}};
 </script>
 </body></html>

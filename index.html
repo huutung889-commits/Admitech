@@ -57,10 +57,9 @@ $('me').onclick=()=>{follow=true;pos?map.setView(pos,17):say('Chưa có GPS')};
 
 /* Tìm địa chỉ */
 async function find(q){
-  const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=vn&bounded=1&viewbox=102.1,23.4,108.1,18.9&q='+encodeURIComponent(q));
-  const j=await r.json();
-  if(!j[0]) throw Error('Không tìm thấy "'+q.replace(/[<>&]/g,'')+'"');
-  return [+j[0].lat,+j[0].lon];
+  const x=(await search(q))[0];
+  if(!x) throw Error('Không tìm thấy địa chỉ');
+  return x.ll;
 }
 function decode(s){
   let i=0,la=0,ln=0,out=[];
@@ -126,22 +125,34 @@ function row(name,go,del){
 function choose(x){dest=x.ll;$('b').value=x.n;$('sheet').hidden=true;route()}
 function current(){return dest?{n:$('b').value,ll:dest}:null}
 
-/* Gợi ý khi gõ (Photon) và nơi đã tìm */
-let timer;
+/* Tìm nhanh: lịch sử hiện ngay, kết quả mạng được nhớ lại, huỷ yêu cầu cũ */
+let timer,ctl;
+const cache=new Map();
+const plain=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+async function search(q,signal){
+  const key=plain(q);if(cache.has(key))return cache.get(key);
+  const c=pos||[21.03,105.85];
+  const r=await fetch(`https://photon.komoot.io/api/?limit=6&bbox=102.1,18.9,108.1,23.4&lat=${c[0]}&lon=${c[1]}&q=${encodeURIComponent(q)}`,{signal});
+  const list=(await r.json()).features.map(f=>{const a=f.properties;
+    return {n:[a.name,a.housenumber,a.street,a.district,a.city].filter(Boolean).join(', '),ll:[f.geometry.coordinates[1],f.geometry.coordinates[0]]}});
+  cache.set(key,list);return list;
+}
+const mine=q=>[...load('places',[]),...load('recent',[])].filter((x,i,a)=>plain(x.n).includes(plain(q))&&a.findIndex(y=>y.n===x.n)===i).slice(0,4);
+function suggest(list){
+  sheet('Gợi ý',list.map(x=>row(x.n,()=>{save('recent',[x,...load('recent',[]).filter(y=>y.n!==x.n)].slice(0,30));choose(x)})));
+}
 $('b').addEventListener('input',()=>{
-  clearTimeout(timer);const q=$('b').value.trim();if(q.length<3)return;
+  clearTimeout(timer);ctl?.abort();const q=$('b').value.trim();if(!q)return;
+  const local=mine(q);if(local.length)suggest(local);
+  if(q.length<2)return;
   timer=setTimeout(async()=>{
-    const c=pos||[21.03,105.85];
-    const r=await fetch(`https://photon.komoot.io/api/?limit=5&bbox=102.1,18.9,108.1,23.4&lat=${c[0]}&lon=${c[1]}&q=${encodeURIComponent(q)}`);
-    const j=await r.json();
-    sheet('Gợi ý',j.features.map(f=>{
-      const a=f.properties,n=[a.name,a.housenumber,a.street,a.district,a.city].filter(Boolean).join(', ');
-      const x={n,ll:[f.geometry.coordinates[1],f.geometry.coordinates[0]]};
-      return row(n,()=>{save('recent',[x,...load('recent',[]).filter(y=>y.n!==n)].slice(0,8));choose(x)});
-    }));
-  },600);
+    ctl=new AbortController();
+    try{const net=await search(q,ctl.signal);
+      if($('b').value.trim()===q)suggest([...local,...net.filter(x=>!local.some(y=>y.n===x.n))]);
+    }catch(e){if(e.name!=='AbortError')say('Mạng chậm, thử lại.')}
+  },cache.has(plain(q))?0:250);
 });
-$('b').addEventListener('focus',()=>{const r=load('recent',[]);if(!$('b').value&&r.length)sheet('Gần đây',r.map(x=>row(x.n,()=>choose(x))))});
+$('b').addEventListener('focus',()=>{const r=load('recent',[]).slice(0,8);if(!$('b').value&&r.length)sheet('Gần đây',r.map(x=>row(x.n,()=>choose(x))))});
 
 /* Điểm hay ghé */
 function places(){
@@ -344,7 +355,7 @@ orders=function(){
         sug.replaceChildren(...j.features.map(f=>{
           const a=f.properties,n=[a.name,a.housenumber,a.street,a.district,a.city].filter(Boolean).join(', ');
           const d=el('div',n,()=>put(i,{n,ll:[f.geometry.coordinates[1],f.geometry.coordinates[0]]}));d.className='sug';return d}));
-      }catch(e){sug.textContent='Mất mạng, thử lại.'}},600)};
+      }catch(e){sug.textContent='Mất mạng, thử lại.'}},250)};
     line.append(inp);
     if(x)line.append(el('button','Đi',()=>choose(x)),el('button','✕',()=>put(i,null)));
     else if(current())line.append(el('button','Lấy điểm đã chạm',()=>{const c=current();put(i,{...c,n:c.n.startsWith('Điểm đã chọn')?'Điểm trên bản đồ':c.n})}));

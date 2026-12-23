@@ -497,4 +497,80 @@ const leave=quit.onclick;quit.onclick=()=>{seq++;leave();clearAlts();vias=[];dra
 const t2=window.track;
 window.track=p=>{if(nav?.on&&vias.length&&map.distance(p,vias[0])<50){vias.shift();drawStops()}t2(p)};
 </script>
+<style>
+body:not(.plan) #a,body:not(.plan) #swap,body:not(.plan) #bot,body:not(.plan) #compass{display:none}
+body:not(.plan) #top{padding:4px 8px;border-radius:30px}
+#chips,#go2,#nav3,#closeplan,#toast,#after,#side{position:fixed;z-index:1000}
+#chips{top:calc(68px + env(safe-area-inset-top));left:8px;right:0;display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+#chips button{background:#fff;color:#14261c;border-radius:20px;white-space:nowrap;box-shadow:0 1px 5px #0004;padding:9px 14px;font-size:14px}
+#go2{right:10px;bottom:calc(84px + env(safe-area-inset-bottom));width:58px;height:58px;font-size:28px;padding:0}
+body:not(.plan) #here{top:auto;bottom:calc(154px + env(safe-area-inset-bottom))}
+#nav3{left:0;right:0;bottom:0;display:flex;background:#fff;padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
+#nav3 button{flex:1;background:none;color:#14261c;font-size:13px}
+#toast{left:12px;right:80px;bottom:calc(84px + env(safe-area-inset-bottom));background:#14261cee;color:#fff;border-radius:10px;padding:8px}
+#closeplan{display:none;right:14px;bottom:auto;top:calc(122px + env(safe-area-inset-top));left:14px;width:44px}
+body.plan #closeplan{display:block;left:auto;top:calc(238px + env(safe-area-inset-top))}
+body.plan #chips,body.plan #go2,body.plan #nav3,body.plan #toast,body.plan #here,body.drive #chips,body.drive #go2,body.drive #nav3,body.drive #toast,body.drive #closeplan{display:none}
+#turn{background:#005f60;padding:14px;font-size:24px;gap:14px;align-items:center}body.drive #turn{display:flex}
+#turn .ar{font-size:42px;text-align:center;min-width:70px}#turn .ar small{display:block;font-size:22px}
+#after{display:none;top:calc(120px + env(safe-area-inset-top));left:8px;background:#004a4b;color:#fff;padding:8px 14px;border-radius:0 0 12px 12px;font-size:18px}
+#drivebar{left:0;right:0;bottom:0;border-radius:20px 20px 0 0;text-align:center;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+#drivebar b{color:#9a5b00;font-size:28px}
+#speed{display:none;position:fixed;left:10px;bottom:120px;z-index:1200;width:72px;height:72px;border-radius:50%;background:#fff;color:#14261c;text-align:center;padding:12px 0;box-sizing:border-box;box-shadow:0 2px 8px #0005;font-size:12px}
+#speed b{display:block;font-size:22px}
+#side{display:none;right:10px;bottom:120px}#side button{display:block;width:52px;height:52px;border-radius:50%;margin-top:10px;background:#fff;color:#14261c;padding:0;font-size:22px;box-shadow:0 2px 8px #0005}
+body.drive #speed,body.drive #side,body.drive #after:not(:empty),body.drive #compass{display:block}
+body.drive #compass{top:auto;bottom:310px}
+.arrow{font-size:38px;color:#1a53ff;text-shadow:0 0 6px #fff,0 0 6px #fff;line-height:44px;text-align:center}
+</style>
+<script>
+const make=(id,tag='div')=>{const e=document.createElement(tag);e.id=id;document.body.append(e);return e};
+const chips=make('chips');
+async function nearby(tag,title){
+  if(!pos)return say('Chưa có GPS.');
+  try{
+    const j=await(await fetch(`https://photon.komoot.io/reverse?lat=${pos[0]}&lon=${pos[1]}&osm_tag=${tag}&radius=5&limit=8`)).json();
+    sheet(title+' gần đây',j.features.map(f=>{const n=f.properties.name||title+' '+(f.properties.street||'');
+      return row(n,()=>choose({n,ll:[f.geometry.coordinates[1],f.geometry.coordinates[0]]}))}));
+  }catch(e){say('Không tìm được, kiểm tra mạng.')}
+}
+function home(){
+  const h=load('home',null);if(h)return choose(h);
+  sheet('Nhà riêng',[el('button','Lưu vị trí hiện tại làm nhà',()=>{if(!pos)return say('Chưa có GPS.');save('home',{n:'Nhà riêng',ll:pos});$('sheet').hidden=true;say('Đã lưu nhà.')})]);
+}
+chips.append(el('button','🏠 Nhà riêng',home),...[['🍜 Quán ăn','amenity:restaurant','Quán ăn'],['⛽ Cây xăng','amenity:fuel','Cây xăng'],['☕ Cà phê','amenity:cafe','Cà phê'],['🔧 Sửa xe','shop:motorcycle','Xe máy']].map(([n,t,v])=>el('button',n,()=>nearby(t,v))));
+const go2=make('go2','button');go2.textContent='➤';go2.onclick=()=>dest?route():$('b').focus();
+const nav3=make('nav3');nav3.append(el('button','📍 Khám phá',()=>{$('sheet').hidden=true;$('me').onclick()}),el('button','🔖 Đã lưu',places),el('button','📦 Đơn hàng',()=>orders()),el('button','⛽ Xăng',fuel));
+const toast=make('toast');toast.hidden=true;let hide;
+new MutationObserver(()=>{toast.textContent=$('info').textContent;toast.hidden=false;clearTimeout(hide);hide=setTimeout(()=>toast.hidden=true,4000)}).observe($('info'),{childList:true});
+const closeplan=make('closeplan','button');closeplan.textContent='✕';closeplan.className='fab';
+const oldShow=show;show=function(i,B){oldShow(i,B);document.body.classList.add('plan')};
+const oldQuit=quit.onclick;quit.onclick=()=>{if(rot)compass.onclick();oldQuit();arrow.remove();document.body.classList.remove('plan')};
+closeplan.onclick=()=>quit.onclick();
+
+/* Màn đang đi */
+const after=make('after'),speed=make('speed'),side=make('side');speed.append(...sp.childNodes);
+const cellSpeed=new MutationObserver(()=>{if(sp.childNodes.length)speed.replaceChildren(...sp.childNodes)});cellSpeed.observe(sp,{childList:true});
+let muted=false;const oldSpeak=speak;speak=t=>{if(!muted)oldSpeak(t)};
+const sound=el('button','🔊',()=>{muted=!muted;sound.textContent=muted?'🔇':'🔊'});
+side.append(sound,el('button','⤢',()=>{if(!line)return;if(rot)compass.onclick();follow=false;map.fitBounds(line.getBounds(),{padding:[50,140]});
+  setTimeout(()=>{if(nav?.on){follow=true;if(!rot)compass.onclick()}},8000)}));
+const arrow=L.marker([0,0],{interactive:false,icon:L.divIcon({className:'',iconSize:[44,44],html:'<div class="arrow">▲</div>'})});
+const icon=t=>({9:'↗',10:'↱',11:'↱',12:'↷',13:'↶',14:'↰',15:'↰',16:'↖',26:'⟳'}[t]||'↑');
+const oldGuide=guide;
+guide=function(p){
+  oldGuide(p);if(!nav)return;
+  let idx=0,near=Infinity;const q=map.project(p,18);
+  for(let i=0;i<nav.pts.length-1;i++){const d=q.distanceTo(L.LineUtil.closestPointOnSegment(q,map.project(nav.pts[i],18),map.project(nav.pts[i+1],18)));if(d<near){near=d;idx=i}}
+  const k=nav.man.findIndex((m,i)=>i&&m.begin_shape_index>idx);if(k<0)return;
+  const m=nav.man[k];let d=map.distance(p,nav.pts[idx+1]);
+  for(let i=idx+1;i<m.begin_shape_index;i++)d+=map.distance(nav.pts[i],nav.pts[i+1]);
+  const left=el('div',icon(m.type));left.className='ar';left.append(el('small',d>=1000?(d/1000).toFixed(1)+' km':Math.max(10,Math.round(d/10)*10)+' m'));
+  turnBox.replaceChildren(left,el('div',m.street_names?.[0]||(m.type>=4&&m.type<=6?'Điểm đến':'Đi theo đường')));
+  const n=nav.man[k+1];after.textContent=n&&!(n.type>=4&&n.type<=6)?'Sau đó '+icon(n.type):'';
+  if(nav.on){arrow.setLatLng(p).addTo(map);arrow.getElement().firstChild.style.transform=`rotate(${heading}deg)`}
+};
+const oldBegin=begin.onclick;begin.onclick=()=>{oldBegin();if(nav?.on){$('sheet').hidden=true;if(!rot)compass.onclick();if(pos)guide(pos)}};
+const t3=window.track;window.track=p=>{const was=nav?.on;t3(p);if(was&&!nav?.on){if(rot)compass.onclick();arrow.remove()}};
+</script>
 </body></html>
